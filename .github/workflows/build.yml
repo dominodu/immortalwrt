@@ -46,12 +46,12 @@ jobs:
 
       - name: Apply upstream config + LAN IP
         run: |
-          # 软件包基线：上游 IPQ53XX release 的 Config（含 homeproxy+sing-box+lucky 等）
+          # 软件包基线：上游 IPQ53XX release 的 Config（含 nikki+lucky 等）
           # feeds 用源码自带的默认 feeds.conf.default（packages/luci/routing/telephony）
           ls -lh config-ipq53xx.txt
           cp -f config-ipq53xx.txt source/.config
           echo "=== key packages check ==="
-          grep -E '^CONFIG_PACKAGE_(lucky|luci-app-lucky|luci-app-homeproxy|sing-box|nikki|mihomo-meta)=y$' source/.config || true
+          grep -E '^CONFIG_PACKAGE_(lucky|luci-app-lucky|luci-app-nikki|nikki)=y$' source/.config || true
           # 默认 LAN IP 改成 192.168.6.1
           sed -i 's/192\.168\.1\.1/192.168.6.1/g' source/package/base-files/files/bin/config_generate
           sed -i 's/192\.168\.1\.1/192.168.6.1/g' source/package/base-files/files/etc/banner 2>/dev/null || true
@@ -96,7 +96,7 @@ jobs:
           bash "$GITHUB_WORKSPACE/Scripts/prepare-rust.sh"
 
           echo "=== key packages after defconfig ==="
-          grep -E '^CONFIG_PACKAGE_(lucky|luci-app-lucky|luci-i18n-lucky-zh-cn|luci-app-vantage|luci-theme-vantage|luci-app-homeproxy|sing-box)=y$' .config | head -30
+          grep -E '^CONFIG_PACKAGE_(lucky|luci-app-lucky|luci-i18n-lucky-zh-cn|luci-app-vantage|luci-theme-vantage|luci-app-nikki|nikki)=y$' .config | head -30
           echo "=== target device ==="
           grep -E '^CONFIG_TARGET_DEVICE_qualcommbe_ipq53xx_DEVICE_.*=y$' .config
 
