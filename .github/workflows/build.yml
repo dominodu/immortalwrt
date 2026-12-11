@@ -116,7 +116,7 @@ jobs:
         run: |
           mkdir -p artifacts
           TGT=source/bin/targets/qualcommbe/ipq53xx
-          # 目标格式：qualcommbe-ipq53xx-jdcloud_re-cs-06-squashfs-factory-owrt-yy.mm.dd-hh.mm.ss.bin
+          # 目标格式：qualcommbe-ipq53xx-jdcloud_re-cs-06-nowifi-squashfs-factory-owrt-yy.mm.dd-hh.mm.ss.bin
           # 原始产物：immortalwrt-qualcommbe-ipq53xx-jdcloud_re-cs-06-squashfs-factory.bin
           # 处理：去掉开头 immortalwrt-，在扩展名前插入 -owrt-${BUILD_STAMP}
           # 仍带 factory / sysupgrade 关键字，飞牛下载脚本照常匹配
@@ -124,6 +124,8 @@ jobs:
             [ -e "$f" ] || continue
             stem=$(basename "$f" .bin)
             stem=${stem#immortalwrt-}
+            # nowifi 固件在机型和 squashfs 之间插入 -nowifi 标识
+            stem=${stem/-squashfs/-nowifi-squashfs}
             cp "$f" "artifacts/${stem}-owrt-${BUILD_STAMP}.bin"
           done
           # sha256sums 不改名：不加时间戳、不加后缀，保持原始文件名
