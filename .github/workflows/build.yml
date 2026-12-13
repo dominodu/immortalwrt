@@ -55,7 +55,9 @@ jobs:
           # 默认 LAN IP 改成 192.168.6.1
           sed -i 's/192\.168\.1\.1/192.168.6.1/g' source/package/base-files/files/bin/config_generate
           sed -i 's/192\.168\.1\.1/192.168.6.1/g' source/package/base-files/files/etc/banner 2>/dev/null || true
-          grep -n '192.168.6.1' source/package/base-files/files/bin/config_generate | head
+          # LAN IPv6 前缀分配长度 60 -> 64（避免 /62 非标 RA 导致安卓/鸿蒙 SLAAC 拿不到地址）
+          sed -i "s/ip6assign='60'/ip6assign='64'/g" source/package/base-files/files/bin/config_generate
+          grep -n '192.168.6.1\|ip6assign' source/package/base-files/files/bin/config_generate | head
 
       - name: Restore ccache
         uses: actions/cache@v4
