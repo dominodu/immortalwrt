@@ -157,9 +157,6 @@ jobs:
             登录地址：192.168.6.1
             登录密码：无
 
-            WIFI名称：OWRT
-            WIFI密码：12345678
-
             内核版本：${{ env.KERNEL_VER }}
             插件列表：${{ env.APP_LIST }}
 
