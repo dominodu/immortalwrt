@@ -1,0 +1,204 @@
+name: Build ImmortalWRT s20p
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout repo (contains config-s20p.txt)
+        uses: actions/checkout@v4
+
+      - name: Set build env
+        run: |
+          # ★ 必须先 export TZ 再取时间；GitHub runner 默认 UTC，否则时间戳差 8 小时
+          export TZ=Asia/Shanghai
+          echo "TZ=Asia/Shanghai" >> $GITHUB_ENV
+          echo "BUILD_DATE=$(date +%Y%m%d)" >> $GITHUB_ENV
+          # 精确到秒的时间戳，格式 yy.mm.dd-hh.mm.ss，如 26.11.19-15.06.45（北京时间）
+          echo "BUILD_STAMP=$(date +%y.%m.%d-%H.%M.%S)" >> $GITHUB_ENV
+          echo "build time (UTC+8): $(date '+%F %T %Z')"
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential bzip2 ca-certificates ccache clang \
+            cmake cpio curl device-tree-compiler dos2unix file flex \
+            g++-multilib gawk gcc-multilib gettext git jq \
+            libbpf-dev libclang-dev libdw-dev libelf-dev libncurses-dev libssl-dev lld \
+            llvm ninja-build patch perl pkgconf python3 python3-cryptography \
+            python3-dev python3-packaging python3-pyelftools python3-setuptools qemu-utils rsync swig \
+            unzip wget xz-utils zlib1g-dev zstd
+
+      - name: Clone upstream source (owrt branch, full history, latest)
+        run: |
+          # 完整克隆（不去 --depth），保留全部 git 历史
+          git clone -b owrt https://github.com/VIKINGYFY/immortalwrt.git source
+          echo "SOURCE_HEAD=$(cd source && git rev-parse --short HEAD)" >> $GITHUB_ENV
+          echo "SOURCE_SHA=$(cd source && git rev-parse HEAD)" >> $GITHUB_ENV
+          echo "Full clone done. commit count: $(cd source && git rev-list --count HEAD)"
+
+      - name: Apply upstream config + LAN IP
+        run: |
+          # 软件包基线：上游 MEDIATEK-WIFI-YES release 的 Config（含 homeproxy+sing-box，精简通用插件+lucky）
+          # feeds 用源码自带的默认 feeds.conf.default（packages/luci/routing/telephony）
+          ls -lh config-s20p.txt
+          cp -f config-s20p.txt source/.config
+          echo "=== key packages check ==="
+          grep -E '^CONFIG_PACKAGE_(lucky|luci-app-lucky|homeproxy|luci-app-homeproxy|sing-box)=y$' source/.config || true
+          # 默认 LAN IP 改成 192.168.6.1
+          sed -i 's/192\.168\.1\.1/192.168.6.1/g' source/package/base-files/files/bin/config_generate
+          sed -i 's/192\.168\.1\.1/192.168.6.1/g' source/package/base-files/files/etc/banner 2>/dev/null || true
+          # LAN IPv6 前缀分配长度 60 -> 64（避免 /62 非标 RA 导致安卓/鸿蒙 SLAAC 拿不到地址）
+          sed -i "s/ip6assign='60'/ip6assign='64'/g" source/package/base-files/files/bin/config_generate
+          grep -n '192.168.6.1\|ip6assign' source/package/base-files/files/bin/config_generate | head
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-s20p-2404-${{ github.run_id }}
+          restore-keys: ccache-s20p-2404-
+
+      - name: Set ccache size
+        run: ccache -M 5G
+
+      - name: Feeds + upstream packages + defconfig
+        working-directory: source
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+          # 1) 和 VIKINGYFY 官方 CI 完全相同的第三方软件包源，保证软件包集合与上游一致
+          bash "$GITHUB_WORKSPACE/Scripts/Packages.sh"
+          bash "$GITHUB_WORKSPACE/Scripts/Handles.sh"
+
+          # 2) 用户要求：加入 lucky（本地固化的 3.8.1 核心 + LuCI）
+          tar -xzf "$GITHUB_WORKSPACE/lucky-packages.tar.gz" -C .
+
+          # 3) 和上游一致的默认主题 + LAN IP
+          # WiFi 保留（WIFI-YES）：SSID 由上游 wifi-scripts 自动取厂商名生成（S20P）
+          find ./feeds/luci/collections/ -type f -name "Makefile" -exec sed -i "s/luci-theme-bootstrap/luci-theme-vantage/g" {} +
+          find ./feeds/luci/modules/luci-mod-system/ -type f -name "flash.js" -exec sed -i "s/192\.168\.[0-9]*\.[0-9]*/192.168.6.1/g" {} +
+          sed -i 's/192\.168\.[0-9]*\.[0-9]*/192.168.6.1/g' ./package/base-files/files/bin/config_generate
+
+          # 4) 上游构建主机适配：Go bootstrap / host LLVM BPF 工具链 / 关闭 host Python PGO
+          bash "$GITHUB_WORKSPACE/Scripts/prepare-build-host.sh"
+
+          make defconfig
+
+          # 5) 上游 Rust 工具链适配（defconfig 之后，和上游 WRT-CORE 顺序一致）
+          bash "$GITHUB_WORKSPACE/Scripts/prepare-rust.sh"
+
+          echo "=== key packages after defconfig ==="
+          grep -E '^CONFIG_PACKAGE_(lucky|luci-app-lucky|luci-i18n-lucky-zh-cn|luci-app-vantage|luci-theme-vantage|homeproxy|luci-app-homeproxy|sing-box)=y$' .config | head -30
+          echo "=== target device ==="
+          grep -E '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_supergateway_s20p=y$' .config
+
+      - name: Build firmware
+        working-directory: source
+        run: make -j$(nproc) V=s
+
+      - name: Get kernel version
+        working-directory: source
+        run: |
+          KVER=$(cat target/linux/generic/kernel-6.18 2>/dev/null | grep '^LINUX_VERSION-6.18' | sed 's/.*= //')
+          [ -n "$KVER" ] || KVER=".x"
+          echo "KERNEL_VER=6.18${KVER}" >> $GITHUB_ENV
+          echo "Kernel version: 6.18${KVER}"
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p artifacts
+          TGT=source/bin/targets/mediatek/filogic
+          # 目标格式：mediatek-filogic-supergateway_s20p-wifi-yes-squashfs-factory-owrt-yy.mm.dd-hh.mm.ss.bin
+          # 原始产物：immortalwrt-mediatek-filogic-supergateway_s20p-squashfs-factory.bin
+          # 处理：去掉开头 immortalwrt-，在扩展名前插入 -owrt-${BUILD_STAMP}
+          # 仍带 factory / sysupgrade 关键字，飞牛下载脚本照常匹配
+          for f in $TGT/*sysupgrade.bin $TGT/*factory.bin; do
+            [ -e "$f" ] || continue
+            stem=$(basename "$f" .bin)
+            stem=${stem#immortalwrt-}
+            # WIFI-YES 固件在机型和 squashfs 之间插入 -wifi-yes 标识
+            stem=${stem/-squashfs/-wifi-yes-squashfs}
+            cp "$f" "artifacts/${stem}-owrt-${BUILD_STAMP}.bin"
+          done
+          # sha256sums 不改名：不加时间戳、不加后缀，保持原始文件名
+          cp "$TGT/sha256sums" "artifacts/sha256sums" 2>/dev/null || true
+          # 软件包清单(OpenWrt 编译时自动生成，列出固件实际安装的全部包+版本)
+          cp $TGT/*.manifest artifacts/ 2>/dev/null || true
+          # 生成插件列表供 Release 正文引用：luci-app / luci-theme，空格分隔单行（贴图上游格式）
+          MF=$(ls $TGT/*.manifest 2>/dev/null | head -1)
+          if [ -n "$MF" ]; then
+            grep -oE '^(luci-app|luci-theme|luci-i18n)-[a-z0-9-]+' "$MF" | sort -u > artifacts/app-list.txt || true
+            # 拼成一行、空格分隔，直接放在“插件列表：”后面
+            echo "APP_LIST=$(tr '\n' ' ' < artifacts/app-list.txt | sed 's/ *$//')" >> "$GITHUB_ENV"
+          fi
+          ls -lh artifacts/
+
+      - name: Upload to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-s20p-${{ env.BUILD_DATE }}-${{ github.run_number }}
+          name: "ImmortalWRT s20p · ${{ env.SOURCE_HEAD }} · ${{ env.BUILD_STAMP }}"
+          body: |
+            源码：https://github.com/VIKINGYFY/immortalwrt.git
+            分支：owrt
+            提交：${{ env.SOURCE_SHA }}
+
+            配置：MEDIATEK-WIFI-YES
+            平台：mediatek
+            机型：supergateway_s20p（WIFI-YES，保留无线）
+
+            登录地址：192.168.6.1
+            登录密码：无
+
+            内核版本：${{ env.KERNEL_VER }}
+            插件列表：${{ env.APP_LIST }}
+
+          files: artifacts/*
+          generate_release_notes: false
+
+      - name: Prune old Releases (keep 2 days)
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const cutoff = Date.now() - 2 * 24 * 60 * 60 * 1000;
+            const rels = await github.paginate(github.rest.repos.listReleases, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              per_page: 100
+            });
+            // 保留最新 1 个，防止清空；只删机器人发的 build-s20p-* 标签（不碰 ipq53xx 的 build-*）
+            for (const [i, rel] of rels.entries()) {
+              if (i === 0) continue;
+              if (!rel.tag_name.startsWith('build-s20p-')) continue;
+              const created = new Date(rel.created_at).getTime();
+              if (created < cutoff) {
+                core.info(`delete release ${rel.tag_name} (${rel.created_at})`);
+                try {
+                  await github.rest.repos.deleteRelease({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    release_id: rel.id
+                  });
+                } catch (e) {
+                  core.warning(`deleteRelease failed: ${e.message}`);
+                }
+                try {
+                  await github.rest.git.deleteRef({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    ref: `tags/${rel.tag_name}`
+                  });
+                } catch (e) {
+                  core.warning(`deleteRef failed: ${e.message}`);
+                }
+              }
+            }
