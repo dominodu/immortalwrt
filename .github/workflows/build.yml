@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   build:
@@ -37,11 +38,13 @@ jobs:
             unzip wget xz-utils zlib1g-dev zstd
 
       - name: Clone upstream source (owrt branch, full history, latest)
+        id: clone-source
         run: |
           # 完整克隆（不去 --depth），保留全部 git 历史
           git clone -b owrt https://github.com/VIKINGYFY/immortalwrt.git source
           echo "SOURCE_HEAD=$(cd source && git rev-parse --short HEAD)" >> $GITHUB_ENV
           echo "SOURCE_SHA=$(cd source && git rev-parse HEAD)" >> $GITHUB_ENV
+          echo "source_sha=$(cd source && git rev-parse HEAD)" >> $GITHUB_OUTPUT
           echo "Full clone done. commit count: $(cd source && git rev-list --count HEAD)"
 
           # GitHub Action 移除国内下载源（与上游 WRT-CORE 一致）
@@ -81,18 +84,25 @@ jobs:
           grep -n '192.168.6.1\|ip6assign' source/package/base-files/files/bin/config_generate | head
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        id: cache-restore
+        uses: actions/cache/restore@v4
         with:
           # 与上游 WRT-CORE 一致：ccache 实际目录由 rules.mk 决定（$(TOPDIR)/.ccache）
           path: |
             source/.ccache
             source/staging_dir/host*
             source/staging_dir/tool*
-          key: ccache-ipq53xx-2404-${{ github.run_id }}
+          # key 用源码 commit（上游 WRT-CORE 同款）：源码变了就换一代缓存，
+          # restore-keys 前缀回退让新旧代之间仍可继承
+          key: ccache-ipq53xx-2404-${{ steps.clone-source.outputs.source_sha }}
           restore-keys: ccache-ipq53xx-2404-
 
       - name: Set ccache size
-        run: ccache -M 5G
+        run: |
+          # CCACHE_DIR 由 rules.mk 指向 source/.ccache，这里显式指定同一个目录，
+          # 否则 ccache -M 会写到 ~/.cache/ccache/ccache.conf，对实际缓存无效
+          export CCACHE_DIR="$GITHUB_WORKSPACE/source/.ccache"
+          ccache -M 5G
 
       - name: Feeds + upstream packages + defconfig
         working-directory: source
@@ -136,6 +146,52 @@ jobs:
         run: |
           # 并行编译失败时自动串行重试一次（与上游 WRT-CORE 一致）
           make -j$(nproc) V=s || make -j1 V=s
+
+      - name: Save ccache
+        if: ${{ success() && steps.cache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            source/.ccache
+            source/staging_dir/host*
+            source/staging_dir/tool*
+          key: ccache-ipq53xx-2404-${{ steps.clone-source.outputs.source_sha }}
+
+      - name: Roll old ccache generations
+        if: ${{ success() }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          CACHE_PREFIX: ccache-ipq53xx-2404-
+          CACHE_KEY: ccache-ipq53xx-2404-${{ steps.clone-source.outputs.source_sha }}
+        run: |
+          # 保留当前这一代，删掉历史代（与上游 WRT-CORE 的 Roll Build Cache 同思路），
+          # 避免缓存条目堆积撞上仓库 10GB 上限
+          # 注意：循环变量不能与外层 CACHE_KEY 同名，否则会把当前代也删掉
+          set -uo pipefail
+
+          # 先确认当前这一代确实已保存，否则直接跳过，
+          # 避免把仅有的那份缓存删光
+          CURRENT_CACHE_FOUND=0
+          while IFS= read -r CACHE_KEY_ITEM; do
+            if [ "$CACHE_KEY_ITEM" = "$CACHE_KEY" ]; then
+              CURRENT_CACHE_FOUND=1
+              break
+            fi
+          done <<< "$(gh cache list --repo "$GH_REPO" --key "$CACHE_KEY" --ref "$GITHUB_REF" --limit 100 --json key --jq '.[].key')"
+
+          if [ "$CURRENT_CACHE_FOUND" -ne 1 ]; then
+            echo "skip cache rollover: current cache is not available yet"
+            exit 0
+          fi
+
+          gh cache list --repo "$GH_REPO" --key "$CACHE_PREFIX" --ref "$GITHUB_REF" --limit 100 --json id,key --jq '.[] | [.id, .key] | @tsv' |
+            while IFS=$'\t' read -r CACHE_ID CACHE_KEY_ITEM; do
+              [ -n "$CACHE_ID" ] || continue
+              [ "$CACHE_KEY_ITEM" = "$CACHE_KEY" ] && continue
+              gh cache delete "$CACHE_ID" --repo "$GH_REPO" ||
+                echo "warning: failed to delete cache $CACHE_ID ($CACHE_KEY_ITEM)"
+            done
 
       - name: Get kernel version
         working-directory: source
