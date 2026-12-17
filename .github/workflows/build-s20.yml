@@ -44,6 +44,14 @@ jobs:
           echo "SOURCE_SHA=$(cd source && git rev-parse HEAD)" >> $GITHUB_ENV
           echo "Full clone done. commit count: $(cd source && git rev-list --count HEAD)"
 
+          # GitHub Action 移除国内下载源（与上游 WRT-CORE 一致）
+          PROJECT_MIRRORS_FILE="source/scripts/projectsmirrors.json"
+          if [ -f "$PROJECT_MIRRORS_FILE" ]; then
+            jq -e --tab 'del(.[][] | select(test(".cn/|tencent|aliyun")))' \
+              "$PROJECT_MIRRORS_FILE" > "$PROJECT_MIRRORS_FILE.tmp"
+            mv -- "$PROJECT_MIRRORS_FILE.tmp" "$PROJECT_MIRRORS_FILE"
+          fi
+
       - name: Apply upstream config + LAN IP
         run: |
           # 软件包基线：上游 MEDIATEK-WIFI-YES release 的 Config（homeproxy+sing-box 等）
@@ -75,7 +83,11 @@ jobs:
       - name: Restore ccache
         uses: actions/cache@v4
         with:
-          path: ~/.ccache
+          # 与上游 WRT-CORE 一致：ccache 实际目录由 rules.mk 决定（$(TOPDIR)/.ccache）
+          path: |
+            source/.ccache
+            source/staging_dir/host*
+            source/staging_dir/tool*
           key: ccache-s20p-2404-${{ github.run_id }}
           restore-keys: ccache-s20p-2404-
 
@@ -104,7 +116,7 @@ jobs:
           # 4) 上游构建主机适配：Go bootstrap / host LLVM BPF 工具链 / 关闭 host Python PGO
           bash "$GITHUB_WORKSPACE/Scripts/prepare-build-host.sh"
 
-          make defconfig
+          make defconfig -j$(nproc) && make clean -j$(nproc)
 
           # 5) 上游 Rust 工具链适配（defconfig 之后，和上游 WRT-CORE 顺序一致）
           bash "$GITHUB_WORKSPACE/Scripts/prepare-rust.sh"
@@ -114,9 +126,15 @@ jobs:
           echo "=== target device ==="
           grep -E '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_supergateway_s20p=y$' .config
 
+      - name: Download Packages
+        working-directory: source
+        run: make download -j$(nproc)
+
       - name: Build firmware
         working-directory: source
-        run: make -j$(nproc) V=s
+        run: |
+          # 并行编译失败时自动串行重试一次（与上游 WRT-CORE 一致）
+          make -j$(nproc) V=s || make -j1 V=s
 
       - name: Get kernel version
         working-directory: source
@@ -146,6 +164,8 @@ jobs:
           cp "$TGT/sha256sums" "artifacts/sha256sums" 2>/dev/null || true
           # 软件包清单(OpenWrt 编译时自动生成，列出固件实际安装的全部包+版本)
           cp $TGT/*.manifest artifacts/ 2>/dev/null || true
+          # 导出本次编译实际使用的 .config（与上游 WRT-CORE 同格式，便于回溯/复现）
+          cp -f source/.config "artifacts/Config-MEDIATEK-WIFI-YES-VIKINGYFY-owrt-${BUILD_DATE}.txt"
           # 生成插件列表供 Release 正文引用：luci-app / luci-theme，空格分隔单行（贴图上游格式）
           MF=$(ls $TGT/*.manifest 2>/dev/null | head -1)
           if [ -n "$MF" ]; then
