@@ -97,6 +97,17 @@ jobs:
           key: ccache-s20p-2404-${{ steps.clone-source.outputs.source_sha }}
           restore-keys: ccache-s20p-2404-
 
+      # 照抄上游 WRT-CORE：把恢复出来的 host 工具链 stamp 全部 touch 成最新，
+      # 否则 make 会因时间戳判断重建刚恢复的工具链，缓存命中也作废
+      - name: Prepare Restored Build Cache
+        if: ${{ steps.cache-restore.outputs.cache-matched-key != '' }}
+        run: |
+          find "./source/staging_dir" -type d -name "stamp" -not -path "*target*" | while read -r DIR; do
+            find "$DIR" -type f -exec touch {} +
+          done
+          mkdir -p ./source/tmp
+          echo "1" > ./source/tmp/.build
+
       - name: Set ccache size
         run: |
           # CCACHE_DIR 由 rules.mk 指向 source/.ccache，这里显式指定同一个目录，
