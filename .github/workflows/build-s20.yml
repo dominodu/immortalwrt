@@ -58,6 +58,18 @@ jobs:
           sed -i 's/192\.168\.1\.1/192.168.6.1/g' source/package/base-files/files/etc/banner 2>/dev/null || true
           # LAN IPv6 前缀分配长度 60 -> 64（避免 /62 非标 RA 导致安卓/鸿蒙 SLAAC 拿不到地址）
           sed -i "s/ip6assign='60'/ip6assign='64'/g" source/package/base-files/files/bin/config_generate
+          # config_generate 不是唯一写入者：router-tool 的 auto.json 里也有 "ip6assign": "60"，
+          # 它在 START=18 时把 lan 段写回 UCI，会覆盖上面改成 64 的值。两处都要改。
+          RT_JSON="source/package/emortal/luci-app-router-tool/root/usr/share/router-tool/auto.json"
+          if [ -f "$RT_JSON" ]; then
+            sed -i -E 's/"ip6assign"([[:space:]]*:[[:space:]]*)"60"/"ip6assign"\1"64"/' "$RT_JSON"
+            grep -n '"ip6assign"' "$RT_JSON"
+            # 断言：补丁后不能再有 60，否则说明上游改了写法，sed 静默失配
+            if grep -qE '"ip6assign"[[:space:]]*:[[:space:]]*"60"' "$RT_JSON"; then
+              echo "::error::router-tool auto.json 里的 ip6assign 60 未被替换，补丁失配"
+              exit 1
+            fi
+          fi
           grep -n '192.168.6.1\|ip6assign' source/package/base-files/files/bin/config_generate | head
 
       - name: Restore ccache
