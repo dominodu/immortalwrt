@@ -46,7 +46,8 @@ jobs:
 
       - name: Apply upstream config + LAN IP
         run: |
-          # 软件包基线：上游 MEDIATEK-WIFI-YES release 的 Config（含 homeproxy+sing-box，精简通用插件+lucky）
+          # 软件包基线：上游 MEDIATEK-WIFI-YES release 的 Config（homeproxy+sing-box 等）
+          # 本地定制：单机型 supergateway_s20p、lucky、LAN 192.168.6.1、ip6assign 64
           # feeds 用源码自带的默认 feeds.conf.default（packages/luci/routing/telephony）
           ls -lh config-s20p.txt
           cp -f config-s20p.txt source/.config
@@ -100,10 +101,6 @@ jobs:
           grep -E '^CONFIG_PACKAGE_(lucky|luci-app-lucky|luci-i18n-lucky-zh-cn|luci-app-vantage|luci-theme-vantage|homeproxy|luci-app-homeproxy|sing-box)=y$' .config | head -30
           echo "=== target device ==="
           grep -E '^CONFIG_TARGET_DEVICE_mediatek_filogic_DEVICE_supergateway_s20p=y$' .config
-
-      - name: HomeProxy geoip patch + upstream package check
-        working-directory: source
-        run: bash "$GITHUB_WORKSPACE/Scripts/patch-homeproxy-geoip.sh"
 
       - name: Build firmware
         working-directory: source
@@ -164,7 +161,6 @@ jobs:
             登录密码：无
 
             内核版本：${{ env.KERNEL_VER }}
-            HomeProxy 版本：${{ env.HP_VERSION }}
             插件列表：${{ env.APP_LIST }}
 
           files: artifacts/*
