@@ -102,6 +102,10 @@ jobs:
           echo "=== target device ==="
           grep -E '^CONFIG_TARGET_DEVICE_qualcommbe_ipq53xx_DEVICE_.*=y$' .config
 
+      - name: HomeProxy geoip patch + upstream package check
+        working-directory: source
+        run: bash "$GITHUB_WORKSPACE/Scripts/patch-homeproxy-geoip.sh"
+
       - name: Build firmware
         working-directory: source
         run: make -j$(nproc) V=s
@@ -160,6 +164,7 @@ jobs:
             登录密码：无
 
             内核版本：${{ env.KERNEL_VER }}
+            HomeProxy 版本：${{ env.HP_VERSION }}
             插件列表：${{ env.APP_LIST }}
 
           files: artifacts/*
