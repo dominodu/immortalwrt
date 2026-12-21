@@ -57,8 +57,8 @@ jobs:
 
       - name: Apply upstream config + LAN IP
         run: |
-          # 软件包基线：上游 MEDIATEK-WIFI-YES release 的 Config（homeproxy+sing-box 等）
-          # 本地定制：单机型 supergateway_s20p、lucky、LAN 192.168.6.1、ip6assign 64
+          # 软件包基线：上游 MEDIATEK release 的 Config（homeproxy+sing-box 等）
+          # 本地定制：nowifi（无线全关）、单机型 supergateway_s20p、lucky、LAN 192.168.6.1、ip6assign 64
           # feeds 用源码自带的默认 feeds.conf.default（packages/luci/routing/telephony）
           ls -lh config-s20p.txt
           cp -f config-s20p.txt source/.config
@@ -129,7 +129,7 @@ jobs:
           tar -xzf "$GITHUB_WORKSPACE/lucky-packages.tar.gz" -C .
 
           # 3) 和上游一致的默认主题 + LAN IP
-          # WiFi 保留（WIFI-YES）：SSID 由上游 wifi-scripts 自动取厂商名生成（S20P）
+          # nowifi：config-s20p.txt 已关闭全部无线驱动/firmware/wpad，无无线可起
           find ./feeds/luci/collections/ -type f -name "Makefile" -exec sed -i "s/luci-theme-bootstrap/luci-theme-vantage/g" {} +
           find ./feeds/luci/modules/luci-mod-system/ -type f -name "flash.js" -exec sed -i "s/192\.168\.[0-9]*\.[0-9]*/192.168.6.1/g" {} +
           sed -i 's/192\.168\.[0-9]*\.[0-9]*/192.168.6.1/g' ./package/base-files/files/bin/config_generate
@@ -215,7 +215,7 @@ jobs:
         run: |
           mkdir -p artifacts
           TGT=source/bin/targets/mediatek/filogic
-          # 目标格式：mediatek-filogic-supergateway_s20p-wifi-yes-squashfs-factory-owrt-yy.mm.dd-hh.mm.ss.bin
+          # 目标格式：mediatek-filogic-supergateway_s20p-nowifi-squashfs-factory-owrt-yy.mm.dd-hh.mm.ss.bin
           # 原始产物：immortalwrt-mediatek-filogic-supergateway_s20p-squashfs-factory.bin
           # 处理：去掉开头 immortalwrt-，在扩展名前插入 -owrt-${BUILD_STAMP}
           # 仍带 factory / sysupgrade 关键字，飞牛下载脚本照常匹配
@@ -223,8 +223,8 @@ jobs:
             [ -e "$f" ] || continue
             stem=$(basename "$f" .bin)
             stem=${stem#immortalwrt-}
-            # WIFI-YES 固件在机型和 squashfs 之间插入 -wifi-yes 标识
-            stem=${stem/-squashfs/-wifi-yes-squashfs}
+            # nowifi 固件在机型和 squashfs 之间插入 -nowifi 标识
+            stem=${stem/-squashfs/-nowifi-squashfs}
             cp "$f" "artifacts/${stem}-owrt-${BUILD_STAMP}.bin"
           done
           # sha256sums 不改名：不加时间戳、不加后缀，保持原始文件名
@@ -232,7 +232,7 @@ jobs:
           # 软件包清单(OpenWrt 编译时自动生成，列出固件实际安装的全部包+版本)
           cp $TGT/*.manifest artifacts/ 2>/dev/null || true
           # 导出本次编译实际使用的 .config（与上游 WRT-CORE 同格式，便于回溯/复现）
-          cp -f source/.config "artifacts/Config-MEDIATEK-WIFI-YES-VIKINGYFY-owrt-${BUILD_DATE}.txt"
+          cp -f source/.config "artifacts/Config-MEDIATEK-nowifi-VIKINGYFY-owrt-${BUILD_DATE}.txt"
           # 生成插件列表供 Release 正文引用：luci-app / luci-theme，空格分隔单行（贴图上游格式）
           MF=$(ls $TGT/*.manifest 2>/dev/null | head -1)
           if [ -n "$MF" ]; then
@@ -252,9 +252,9 @@ jobs:
             分支：owrt
             提交：${{ env.SOURCE_SHA }}
 
-            配置：MEDIATEK-WIFI-YES
+            配置：MEDIATEK-nowifi
             平台：mediatek
-            机型：supergateway_s20p（WIFI-YES，保留无线）
+            机型：supergateway_s20p（nowifi，无线全关）
 
             登录地址：192.168.6.1
             登录密码：无
