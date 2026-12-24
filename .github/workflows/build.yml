@@ -140,9 +140,6 @@ jobs:
 
           make defconfig -j$(nproc) && make clean -j$(nproc)
 
-          # 5) 上游 Rust 工具链适配（defconfig 之后，和上游 WRT-CORE 顺序一致）
-          bash "$GITHUB_WORKSPACE/Scripts/prepare-rust.sh"
-
           echo "=== key packages after defconfig ==="
           grep -E '^CONFIG_PACKAGE_(lucky|luci-app-lucky|luci-i18n-lucky-zh-cn|luci-app-vantage|luci-theme-vantage|homeproxy|luci-app-homeproxy|sing-box)=y$' .config | head -30
           echo "=== target device ==="
